@@ -1,11 +1,16 @@
 name: Quicksite checks
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -20,14 +25,16 @@ jobs:
         run: |
           docker run --rm --network none -v "$PWD:/repo:ro" \
             zricethezav/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f dir /repo --redact
-      - run: npm audit --audit-level=high
+      - run: npm audit --audit-level=low
         working-directory: dashboard
       - run: rustup update stable --no-self-update && rustup default stable
       - run: rustup component add rustfmt clippy
+      - run: cargo install cargo-audit --locked --version 0.23.0
+      - run: cargo audit --deny warnings
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
-      - run: npm ci && npm run lint && npm run build
+      - run: npm ci --ignore-scripts && npm run lint && npm run build
         working-directory: dashboard
       - run: ./setup.sh && docker compose up --build -d
       - run: |

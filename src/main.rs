@@ -69,6 +69,7 @@ async fn handle(State(cfg): State<Arc<Config>>, req: Request) -> Response {
             ("x-content-type-options", "nosniff"),
             ("referrer-policy", "no-referrer"),
             ("cross-origin-opener-policy", "same-origin"),
+            ("cross-origin-resource-policy", "same-origin"),
             (
                 "permissions-policy",
                 "camera=(), microphone=(), geolocation=(), payment=()",
@@ -424,6 +425,26 @@ async fn main() -> anyhow::Result<()> {
                         .headers_mut()
                         .entry(header::X_CONTENT_TYPE_OPTIONS)
                         .or_insert("nosniff".parse().unwrap());
+                    if response
+                        .headers()
+                        .get(header::CACHE_CONTROL)
+                        .is_some_and(|value| value == "no-store")
+                        && response
+                            .headers()
+                            .get(header::CONTENT_TYPE)
+                            .is_some_and(|mime| mime.as_bytes().starts_with(b"application/json"))
+                    {
+                        response.headers_mut().insert(
+                            "cross-origin-resource-policy",
+                            "same-origin".parse().unwrap(),
+                        );
+                        response.headers_mut().insert(
+                            header::CONTENT_SECURITY_POLICY,
+                            "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+                                .parse()
+                                .unwrap(),
+                        );
+                    }
                     response
                 },
             ))
