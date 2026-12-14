@@ -3,6 +3,7 @@ services:
     build: .
     environment:
       ADMIN_HOST: ${ADMIN_HOST:-localhost}
+      PRIMARY_DOMAIN: ${PRIMARY_DOMAIN:-}
       QUICKSITE_TOKEN: ${QUICKSITE_TOKEN:?Run ./setup.sh first}
       MCP_TOKEN: ${MCP_TOKEN:-}
     ports:

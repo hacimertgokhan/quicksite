@@ -37,6 +37,8 @@ pub fn setup(db: &Connection) -> Result<()> {
  CREATE TABLE IF NOT EXISTS releases(id INTEGER PRIMARY KEY AUTOINCREMENT, host TEXT NOT NULL, framework TEXT NOT NULL, spa INTEGER NOT NULL, created INTEGER DEFAULT(unixepoch()), size INTEGER NOT NULL, count INTEGER NOT NULL);
  CREATE INDEX IF NOT EXISTS history ON releases(host,id);
  CREATE TABLE IF NOT EXISTS files(release INTEGER NOT NULL REFERENCES releases(id) ON DELETE CASCADE, path TEXT NOT NULL, body BLOB NOT NULL, PRIMARY KEY(release,path));")?;
+    crate::auth::setup(db)?;
+    crate::traffic::setup(db)?;
     Ok(())
 }
 pub fn live(db: &Connection, host: &str) -> bool {
@@ -50,12 +52,51 @@ fn query(db: &Connection, sql: &str, args: impl rusqlite::Params) -> Result<V> {
 }
 const LIST: &str = "SELECT r.host,r.id,r.framework,r.spa,r.created,r.size,r.count,r.id=s.active FROM releases r JOIN sites s ON r.host=s.host ";
 pub const FRAMEWORKS: [&str; 6] = ["HTML", "Next.js", "Astro", "React", "Vue", "Vite"];
-pub fn run(db: &mut Connection, admin: &str, tool: &str, args: &V) -> Result<V> {
+#[cfg(test)]
+fn run(db: &mut Connection, admin: &str, tool: &str, args: &V) -> Result<V> {
+    run_as(db, admin, tool, args, &crate::auth::User::owner())
+}
+pub fn run_as(
+    db: &mut Connection,
+    admin: &str,
+    tool: &str,
+    args: &V,
+    user: &crate::auth::User,
+) -> Result<V> {
+    ensure!(user.allow(tool), "Permission denied");
+    let scope = user.scope();
     db.execute_batch("PRAGMA foreign_keys=ON;")?;
     let text = |k: &str| args[k].as_str().unwrap_or("");
     let domain = text("domain");
     let host = text("host");
     match tool {
+        "traffic" => crate::traffic::report(db, host, scope),
+        "move_site" => {
+            let slug = text("subdomain");
+            let name = format!("{slug}.{domain}");
+            ensure!(
+                domain_ok(domain) && label(slug) && name.len() <= 253 && name != admin,
+                "Invalid or reserved hostname"
+            );
+            ensure!(name != host, "Choose a different address");
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            tx.query_row("SELECT 1 FROM domains WHERE name=?", [domain], |_| Ok(()))
+                .context("Connect the target domain first")?;
+            ensure!(!live(&tx, &name), "Address already in use");
+            ensure!(
+                tx.execute(
+                    "UPDATE sites SET host=?,domain=? WHERE host=? AND active=? AND (?5 IS NULL OR owner=?5)",
+                    params![name, domain, host, args["version"].as_i64(),scope]
+                )? == 1,
+                "Site changed. Refresh before moving"
+            );
+            tx.execute(
+                "UPDATE releases SET host=? WHERE host=?",
+                params![name, host],
+            )?;
+            tx.commit()?;
+            Ok(json!({"host":name}))
+        }
         "list_domains" => {
             let mut stmt = db.prepare("SELECT name FROM domains ORDER BY name")?;
             let names = stmt
@@ -77,25 +118,27 @@ pub fn run(db: &mut Connection, admin: &str, tool: &str, args: &V) -> Result<V> 
         }
         "list_sites" => query(
             db,
-            &format!("{LIST} WHERE r.id=s.active ORDER BY r.id DESC"),
-            [],
+            &format!(
+                "{LIST} WHERE r.id=s.active AND (?1 IS NULL OR s.owner=?1) ORDER BY r.id DESC"
+            ),
+            [scope],
         ),
         "history" => query(
             db,
-            &format!("{LIST} WHERE r.host=? ORDER BY r.id DESC"),
-            [host],
+            &format!("{LIST} WHERE r.host=? AND (?2 IS NULL OR s.owner=?2) ORDER BY r.id DESC"),
+            params![host, scope],
         ),
         "activate" => {
             let v = args["version"].as_i64().context("Version required")?;
-            ensure!(db.execute("UPDATE sites SET active=?1 WHERE host=?2 AND EXISTS(SELECT 1 FROM releases WHERE id=?1 AND host=?2)",params![v,host])?==1,"Unknown version");
+            ensure!(db.execute("UPDATE sites SET active=?1 WHERE host=?2 AND (?3 IS NULL OR owner=?3) AND EXISTS(SELECT 1 FROM releases WHERE id=?1 AND host=?2)",params![v,host,scope])?==1,"Unknown version");
             Ok(json!({"host":host,"version":v}))
         }
         "delete_site" => {
             let tx = db.transaction()?;
             ensure!(
                 tx.execute(
-                    "DELETE FROM sites WHERE host=? AND active=?",
-                    params![host, args["version"].as_i64()]
+                    "DELETE FROM sites WHERE host=? AND active=? AND (?3 IS NULL OR owner=?3)",
+                    params![host, args["version"].as_i64(), scope]
                 )? == 1,
                 "Check the current version before deleting"
             );
@@ -165,6 +208,14 @@ pub fn run(db: &mut Connection, admin: &str, tool: &str, args: &V) -> Result<V> 
             let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             tx.query_row("SELECT 1 FROM domains WHERE name=?", [domain], |_| Ok(()))
                 .context("Connect this domain first")?;
+            if let Some(owner) = scope {
+                let taken: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sites WHERE host=? AND owner<>?)",
+                    params![name, owner],
+                    |r| r.get(0),
+                )?;
+                ensure!(!taken, "Address unavailable");
+            }
             let previous = tx
                 .query_row("SELECT active FROM sites WHERE host=?", [&name], |r| {
                     r.get::<_, i64>(0)
@@ -185,7 +236,7 @@ pub fn run(db: &mut Connection, admin: &str, tool: &str, args: &V) -> Result<V> 
                     insert.execute(params![id, path, body])?;
                 }
             }
-            tx.execute("INSERT INTO sites VALUES(?,?,?) ON CONFLICT(host) DO UPDATE SET active=excluded.active",params![name,domain,id])?;
+            tx.execute("INSERT INTO sites(host,domain,active,owner) VALUES(?,?,?,?) ON CONFLICT(host) DO UPDATE SET active=excluded.active",params![name,domain,id,user.id])?;
             tx.execute("DELETE FROM releases WHERE host=?1 AND id NOT IN (SELECT id FROM releases WHERE host=?1 ORDER BY id DESC LIMIT 5)",[&name])?;
             // Enforce limits after pruning and before exposing the new active version.
             let (total, sites): (i64, i64) = tx.query_row(

@@ -9,17 +9,19 @@ export type Site = {
   active: boolean;
 };
 export const address = (host: string) =>
-  location.protocol + "//" + host + (location.port ? ":" + location.port : "");
-export async function api<T>(
-  name: string,
-  data: unknown = {},
-  key = sessionStorage.getItem("quicksite"),
-) {
+  location.protocol +
+  "//" +
+  host +
+  (location.hostname === "localhost" && !host.endsWith(".localhost")
+    ? ".localhost"
+    : "") +
+  (location.port ? ":" + location.port : "");
+export async function api<T>(name: string, data: unknown = {}, key?: string) {
   const r = await fetch("/api/" + name, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Authorization: "Bearer " + key,
+      ...(key ? { Authorization: "Bearer " + key } : {}),
     },
     body: JSON.stringify(data),
   });
@@ -57,3 +59,8 @@ export async function bundle(files: File[]) {
     throw Error("Choose the build output folder containing index.html.");
   return out;
 }
+export const inviteCode = new URLSearchParams(location.hash.slice(1)).get(
+  "invite",
+);
+if (inviteCode) window.history.replaceState(null, "", location.pathname);
+sessionStorage.removeItem("quicksite");

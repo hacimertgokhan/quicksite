@@ -1,17 +1,23 @@
-import { memo } from "react";
+import { memo, useId } from "react";
 export const Orbit = memo(function Orbit() {
+  const id = useId();
   return (
     <svg aria-hidden="true" viewBox="0 0 480 360" className="orbit">
       <defs>
-        <radialGradient id="sphere" cx=".32" cy=".27" r=".69">
+        <radialGradient id={id + "sphere"} cx=".32" cy=".27" r=".69">
           <stop stopColor="#353535" />
           <stop offset="1" stopColor="#0c0c0c" />
         </radialGradient>
-        <pattern id="dust" width="16" height="16" patternUnits="userSpaceOnUse">
+        <pattern
+          id={id + "dust"}
+          width="16"
+          height="16"
+          patternUnits="userSpaceOnUse"
+        >
           <circle cx="2" cy="2" r=".8" fill="#494949" />
         </pattern>
       </defs>
-      <rect width="480" height="360" fill="url(#dust)" />
+      <rect width="480" height="360" fill={`url(#${id}dust)`} />
       <g
         transform="translate(233 184) rotate(-28)"
         stroke="#666"
@@ -19,7 +25,7 @@ export const Orbit = memo(function Orbit() {
         fill="none"
       >
         <ellipse rx="238" ry="72" strokeDasharray="3 5" />
-        <circle r="127" fill="url(#sphere)" stroke="#aaa" />
+        <circle r="127" fill={`url(#${id}sphere)`} stroke="#aaa" />
         {Array.from({ length: 15 }, (_, i) => (
           <ellipse
             key={i}

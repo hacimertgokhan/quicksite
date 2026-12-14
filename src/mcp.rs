@@ -47,7 +47,14 @@ fn tools() -> Vec<V> {
         ),
     ]
 }
-pub fn rpc(db: &mut Connection, admin: &str, msg: &V, scheme: &str, port: &str) -> Response {
+pub fn rpc(
+    db: &mut Connection,
+    admin: &str,
+    msg: &V,
+    scheme: &str,
+    port: &str,
+    user: &crate::auth::User,
+) -> Response {
     let id = &msg["id"];
     let err = |code: i32, message: &str| {
         Json(json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}}))
@@ -71,11 +78,16 @@ pub fn rpc(db: &mut Connection, admin: &str, msg: &V, scheme: &str, port: &str) 
             if !tools().iter().any(|t| t["name"] == name) {
                 return err(-32602, "Unknown tool");
             }
-            match store::run(db, admin, name, &params["arguments"]) {
+            match store::run_as(db, admin, name, &params["arguments"], user) {
                 Ok(mut v) => {
                     if name == "publish_site" {
-                        v["url"] =
-                            json!(format!("{scheme}://{}{port}", v["host"].as_str().unwrap()));
+                        let host = v["host"].as_str().unwrap();
+                        let suffix = if admin == "localhost" && !host.ends_with(".localhost") {
+                            ".localhost"
+                        } else {
+                            ""
+                        };
+                        v["url"] = json!(format!("{scheme}://{host}{suffix}{port}"));
                     }
                     json!({"content":[{"type":"text","text":v.to_string()}],"isError":false})
                 }

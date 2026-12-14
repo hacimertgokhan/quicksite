@@ -51,7 +51,7 @@ async def main():
 
                     assert domain in await call("list_domains", {})
                     first = await call("publish_site", args)
-                    assert first["host"] == host and first["url"] == url.replace("localhost",host)
+                    assert first["host"] == host and first["url"] == url.replace("localhost",host+".localhost")
                     assert (await client.get("/_cert?domain="+host)).status_code == 200
                     async def read_host(path):
                         return await client.get(path, headers={"Host":host})
@@ -66,6 +66,19 @@ async def main():
                     assert second["version"] > first["version"]
                     await call("activate",{"host":host,"version":first["version"]})
                     assert (await read_host("/")).text == args["html"]
+                    assert (await api("check_dns",{"domain":domain}))["status"]=="local-only"
+                    assert (await api("check_dns",{"domain":"localhost"}))["status"]=="local"
+                    moved = await api("move_site",{"host":host,"domain":"localhost","subdomain":slug,"version":first["version"]})
+                    assert (await read_host("/")).status_code==404
+                    host=moved["host"]
+                    assert (await read_host("/")).text==args["html"]
+                    assert len(await call("history",{"host":host}))==2
+                    assert "traffic" not in {t.name for t in tools.tools}
+                    traffic=await api("traffic",{"host":host})
+                    assert sum(r["views"] for r in traffic)==5, traffic
+                    assert sum(r["requests"] for r in traffic)==7
+                    assert sum(r["missing"] for r in traffic)==1
+                    print("Domain moves and daily traffic counters passed")
                     print("MCP initialize, discovery, publishing, isolation and rollback passed")
         finally:
             for site in await api("list_sites", {}):

@@ -1,6 +1,9 @@
+mod auth;
+mod dns;
 mod mcp;
 mod pack;
 mod store;
+mod traffic;
 use axum::{
     Json, Router,
     body::to_bytes,
@@ -48,6 +51,7 @@ async fn handle(State(cfg): State<Arc<Config>>, req: Request) -> Response {
         return S::BAD_REQUEST.into_response();
     };
     let path = req.uri().path().to_string();
+    let track = req.method() == Method::GET;
     let read = req.method() == Method::GET || req.method() == Method::HEAD;
     let panel = host == cfg.admin;
     if panel && read && path == "/healthz" {
@@ -103,6 +107,10 @@ async fn handle(State(cfg): State<Arc<Config>>, req: Request) -> Response {
         .strip_prefix("domain=")
         .unwrap_or("")
         .to_ascii_lowercase();
+    let mut actor = None;
+    let mut credential_copy = String::new();
+    let mut session = String::new();
+    let mut master = false;
     let mut input = Value::Null;
     let mut upload_permit = None;
     if panel && !cert {
@@ -130,8 +138,52 @@ async fn handle(State(cfg): State<Arc<Config>>, req: Request) -> Response {
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.strip_prefix("Bearer "))
             .unwrap_or("");
-        if !authorized(key, if path == "/mcp" { &cfg.mcp } else { &cfg.token }) {
-            return error(S::UNAUTHORIZED, "Invalid access token");
+        let mcp = path == "/mcp";
+        master = authorized(key, if mcp { &cfg.mcp } else { &cfg.token });
+        if master {
+            actor = Some(auth::User::owner());
+        } else if path != "/api/login" {
+            let credential = if mcp {
+                key.to_owned()
+            } else {
+                if req.headers().contains_key(header::AUTHORIZATION)
+                    || !req.headers().contains_key(header::ORIGIN)
+                {
+                    return error(S::UNAUTHORIZED, "Invalid access token");
+                }
+                let prefix = if cfg.scheme == "https" {
+                    "__Host-qs="
+                } else {
+                    "qs_local="
+                };
+                session = req
+                    .headers()
+                    .get(header::COOKIE)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.split(';').find_map(|c| c.trim().strip_prefix(prefix)))
+                    .unwrap_or("")
+                    .to_owned();
+                session.clone()
+            };
+            if credential.len() != 64 {
+                return error(S::UNAUTHORIZED, "Invalid access token");
+            }
+            credential_copy.clone_from(&credential);
+            let database = cfg.path.clone();
+            actor = tokio::task::spawn_blocking(move || {
+                Connection::open(database)
+                    .ok()
+                    .and_then(|db| auth::find(&db, &credential, mcp))
+            })
+            .await
+            .ok()
+            .flatten();
+            if actor.is_none() {
+                return error(S::UNAUTHORIZED, "Invalid access token");
+            }
+        }
+        if path == "/api/login" && !req.headers().contains_key(header::ORIGIN) {
+            return error(S::FORBIDDEN, "Sign in from the console");
         }
         let is_json = req
             .headers()
@@ -168,6 +220,24 @@ async fn handle(State(cfg): State<Arc<Config>>, req: Request) -> Response {
     } else if !read {
         return S::METHOD_NOT_ALLOWED.into_response();
     }
+    if panel && path == "/api/check_dns" {
+        let domain = input["domain"].as_str().unwrap_or("").to_owned();
+        let checked = domain.clone();
+        let database = cfg.path.clone();
+        let configured = tokio::task::spawn_blocking(move || {
+            Connection::open(database)
+                .and_then(|db| {
+                    db.query_row("SELECT 1 FROM domains WHERE name=?", [checked], |_| Ok(()))
+                })
+                .is_ok()
+        })
+        .await
+        .unwrap_or(false);
+        if !configured || !store::domain_ok(&domain) {
+            return error(S::BAD_REQUEST, "Unknown domain");
+        }
+        return Json(dns::check(&cfg.admin, &domain).await).into_response();
+    }
     tokio::task::spawn_blocking(move || {
         let _permits = (permit, upload_permit);
         let Ok(mut db) = Connection::open(&cfg.path) else {
@@ -182,7 +252,30 @@ async fn handle(State(cfg): State<Arc<Config>>, req: Request) -> Response {
             .into_response();
         }
         if !panel {
-            return match store::read(&db, &host, &path) {
+            let host = if cfg.admin == "localhost"
+                && host.matches('.').count() >= 2
+                && host.ends_with(".localhost")
+                && !store::live(&db, &host)
+            {
+                host.trim_end_matches(".localhost").to_owned()
+            } else {
+                host
+            };
+            let result = store::read(&db, &host, &path);
+            if track {
+                match &result {
+                    Ok((file, bytes, missing)) => traffic::count(
+                        &db,
+                        &host,
+                        !*missing && content_type(file).starts_with("text/html"),
+                        bytes.len(),
+                        *missing,
+                    ),
+                    Err(_) if store::live(&db, &host) => traffic::count(&db, &host, false, 0, true),
+                    _ => {}
+                }
+            }
+            return match result {
                 Ok((file, data, missing)) => (
                     if missing { S::NOT_FOUND } else { S::OK },
                     [
@@ -196,10 +289,55 @@ async fn handle(State(cfg): State<Arc<Config>>, req: Request) -> Response {
                 Err(_) => (S::NOT_FOUND, "Page not found").into_response(),
             };
         }
-        if path == "/mcp" {
-            return mcp::rpc(&mut db, &cfg.admin, &input, &cfg.scheme, &port);
+        let cookie = |value: &str, ttl: u32| {
+            let (name, secure) = if cfg.scheme == "https" {
+                ("__Host-qs", "; Secure")
+            } else {
+                ("qs_local", "")
+            };
+            format!("{name}={value}; Path=/; HttpOnly; SameSite=Strict; Max-Age={ttl}{secure}")
+        };
+        if path == "/api/login" {
+            let signed = if master {
+                auth::issue(&db, 0)
+            } else {
+                auth::login(&mut db, &input)
+            };
+            return match signed {
+                Ok((profile, token)) => {
+                    ([(header::SET_COOKIE, cookie(&token, 43200))], Json(profile)).into_response()
+                }
+                Err(_) => error(
+                    S::UNAUTHORIZED,
+                    "Invalid credentials, expired invitation or temporarily locked account",
+                ),
+            };
         }
-        match store::run(&mut db, &cfg.admin, &path[5..], &input) {
+        // Recheck credentials after receiving a potentially slow publication.
+        if !master {
+            actor = auth::find(&db, &credential_copy, path == "/mcp");
+        }
+        let Some(user) = actor else {
+            return error(S::UNAUTHORIZED, "Invalid access token");
+        };
+        if path == "/mcp" {
+            return mcp::rpc(&mut db, &cfg.admin, &input, &cfg.scheme, &port, &user);
+        }
+        let tool = &path[5..];
+        if !user.allow(tool) {
+            return error(S::FORBIDDEN, "Permission denied");
+        }
+        let result = match tool {
+            "me" | "users" | "invite" | "disable" | "enable" | "reset_invite" | "set_role"
+            | "change_password" | "rotate_key" | "revoke_key" | "logout" => {
+                auth::account(&mut db, &user, tool, &input, &session, master)
+            }
+            _ => store::run_as(&mut db, &cfg.admin, tool, &input, &user),
+        };
+        match result {
+            Ok(v) if matches!(tool, "logout" | "change_password") => {
+                ([(header::SET_COOKIE, cookie("", 0))], Json(v)).into_response()
+            }
             Ok(v) => Json(v).into_response(),
             Err(e) => error(S::BAD_REQUEST, &e.to_string()),
         }
@@ -228,7 +366,32 @@ async fn main() -> anyhow::Result<()> {
     if admin == "localhost" {
         db.execute("INSERT OR IGNORE INTO domains VALUES('localhost')", [])?;
     }
+    if let Ok(root) = env::var("PRIMARY_DOMAIN")
+        && !root.is_empty()
+    {
+        anyhow::ensure!(
+            store::domain_ok(&root) && root != "localhost" && admin != "localhost",
+            "Set valid PRIMARY_DOMAIN and ADMIN_HOST values"
+        );
+        db.execute_batch("CREATE TABLE IF NOT EXISTS bootstrapped(domain TEXT PRIMARY KEY)")?;
+        let tx = db.unchecked_transaction()?;
+        if tx.execute("INSERT OR IGNORE INTO bootstrapped VALUES(?)", [&root])? == 1 {
+            tx.execute("INSERT OR IGNORE INTO domains VALUES(?)", [root])?;
+        }
+        tx.commit()?;
+    }
     drop(db);
+    let maintenance = path.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+            let db_path = maintenance.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                Connection::open(db_path).and_then(|db| traffic::prune(&db))
+            })
+            .await;
+        }
+    });
     let scheme = if admin == "localhost" {
         "http"
     } else {
@@ -249,7 +412,22 @@ async fn main() -> anyhow::Result<()> {
     println!("Quicksite listening on {addr}");
     axum::serve(
         listener,
-        Router::new().fallback(handle).with_state(Arc::new(config)),
+        Router::new()
+            .fallback(handle)
+            .layer(axum::middleware::map_response(
+                |mut response: Response| async move {
+                    response
+                        .headers_mut()
+                        .entry(header::CACHE_CONTROL)
+                        .or_insert("no-store".parse().unwrap());
+                    response
+                        .headers_mut()
+                        .entry(header::X_CONTENT_TYPE_OPTIONS)
+                        .or_insert("nosniff".parse().unwrap());
+                    response
+                },
+            ))
+            .with_state(Arc::new(config)),
     )
     .with_graceful_shutdown(shutdown())
     .await?;

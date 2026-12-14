@@ -21,15 +21,18 @@ async function shot(name) {
 }
 try {
   await page.goto(root);
-  await page.getByText("Continue").waitFor();
+  await page.getByText("Welcome back").waitFor();
   await page.evaluate(() => document.fonts.ready);
   await shot("login");
+  await button("First time? Use setup token");
   await page.getByLabel("Access token").fill(process.env.QUICKSITE_TOKEN);
   await button("Continue");
   await page.getByText("Quick publish").waitFor();
   await page.waitForTimeout(350);
   await shot("sites");
   await button("New site");
+  await page.getByRole("combobox", { name: "Domain", exact: true }).click();
+  await page.getByRole("option", { name: "localhost", exact: true }).click();
   await page.getByLabel("Subdomain").fill(slug);
   await page.getByLabel("index.html").fill("<h1>Launch</h1>");
   await shot("publish");
@@ -69,6 +72,35 @@ try {
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(390);
+  await shot("domains");
+  await button("Traffic");
+  await page.getByText(host, { exact: true }).first().waitFor();
+  await page.waitForTimeout(350);
+  await shot("traffic-mobile");
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
+  await page.setViewportSize({ width: 1360, height: 900 });
+  await shot("traffic");
+  await button("Domains");
+  await page
+    .locator(".row")
+    .filter({ hasText: host })
+    .getByRole("button", { name: "Move", exact: true })
+    .click();
+  await page.getByLabel("Subdomain").fill(slug + "-moved");
+  await button("Move site");
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
+  expect(
+    (await page.request.get(root, { headers: { Host: host } })).status(),
+  ).toBe(404);
+  expect(
+    (
+      await page.request.get(root, {
+        headers: { Host: slug + "-moved.localhost" },
+      })
+    ).status(),
+  ).toBe(200);
   expect(errors).toEqual([]);
   console.log(
     "Panel sign-in, site creation, domain routing and mobile navigation passed",
@@ -81,6 +113,7 @@ try {
     });
   const list = await (await api("list_sites", {})).json();
   for (const site of list)
-    if (site.host === host) await api("delete_site", site);
+    if (site.host === host || site.host === slug + "-moved.localhost")
+      await api("delete_site", site);
   await browser.close();
 }
