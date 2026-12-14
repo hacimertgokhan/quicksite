@@ -1,0 +1,29 @@
+name: Bug report
+description: Report a reproducible issue with Quicksite.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For security issues, [report privately](https://github.com/hacimertgokhan/quicksite/security/advisories/new). Never attach .env files, credentials, invitation links or private site contents.
+  - type: input
+    id: setup
+    attributes:
+      label: Environment
+      description: Include the commit or version, operating system and deployment method.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Reproduction steps
+      description: Use a minimal example and replace private hostnames with example.com.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Expected and observed behavior
+      description: Include redacted logs or screenshots where useful.
+    validations:
+      required: true

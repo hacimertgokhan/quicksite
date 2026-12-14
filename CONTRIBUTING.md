@@ -2,6 +2,12 @@
 
 Quicksite serves one trusted workspace per installation. Keep publication fast, predictable and easy to undo. Please write UI copy, documentation and code comments in English.
 
+## Before starting
+
+For a change in behavior, open an issue describing the current result and the intended user outcome. Mention the relevant area, such as domains, publishing or MCP. Security reports belong in [private vulnerability reporting](https://github.com/hacimertgokhan/quicksite/security/advisories/new).
+
+Work on a short-lived branch. Keep a pull request focused on one independently testable change. Include any documentation and migration steps needed by existing installations.
+
 ## Development
 
 Use Rust stable with Cargo, Node.js 24 and npm, or use Docker Compose for the entire stack. The dashboard is built into static assets. Rust serves the dashboard, API and hosted sites on the same port, separated by hostname.
@@ -24,6 +30,9 @@ Open http://localhost:8787. If Docker is already using that port, set `BIND=127.
 | src/main.rs | HTTP dispatch, host separation, authentication and request limits |
 | src/store.rs | Database schema, publication transactions, hostname and path checks |
 | src/mcp.rs | Protocol negotiation, tool discovery and tool calls |
+| src/auth.rs | Accounts, password hashing, sessions, roles and personal keys |
+| src/dns.rs | Bounded wildcard and console address lookups |
+| src/traffic.rs | Daily counters and retention |
 | src/pack.rs | Local build directory packaging |
 | dashboard/src | Ash dashboard, shadcn components and API client |
 | tests/smoke.py | MCP client and HTTP integration checks |
@@ -52,6 +61,27 @@ Validate the optional edge without exposing any ports.
 
 ```sh
 docker compose --profile https run --rm --no-deps edge caddy validate --config /etc/caddy/Caddyfile
+```
+
+## Account tests
+
+The role suite creates accounts, changes permissions and disables a test user. Use a separate temporary database. The following sequence starts a disposable instance on port 18789 and closes it on exit. Run it from the repository root after building the dashboard.
+
+```sh
+(
+  set -eu
+  cargo build --locked
+  scratch=$(mktemp -d)
+  export PORT=18789 BIND=127.0.0.1:18789 DATABASE="$scratch/test.db"
+  export QUICKSITE_TOKEN=$(openssl rand -hex 32)
+  export MCP_TOKEN=$(openssl rand -hex 32)
+  export ADMIN_HOST=localhost PRIMARY_DOMAIN=
+  target/debug/quicksite &
+  server=$!
+  trap 'kill "$server" 2>/dev/null || true' EXIT
+  curl -fsS --retry 6 --retry-all-errors http://localhost:18789/healthz
+  QUICKSITE_TEST_INSTANCE=1 uv run tests/roles.py
+)
 ```
 
 ## Review checklist

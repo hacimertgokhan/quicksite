@@ -15,3 +15,6 @@ dashboard/test-results
 secrets/
 credentials.json
 *.log
+*.tar
+*.tar.gz
+*.bak
