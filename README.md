@@ -61,7 +61,7 @@ The installer configures `console.example.com`, registers the first root in Quic
 
 **Does every site need a DNS record?** A working wildcard covers new names automatically. Once you publish `privacy`, Quicksite routes `privacy.example.com` immediately. Existing explicit DNS records take precedence. The first HTTPS request can take longer while Caddy obtains a certificate.
 
-To add another domain, choose **Connect domain**, create its wildcard at your DNS provider and check it in Quicksite. Use **Move** to change an address while preserving its releases and traffic. The old address stops serving the site. DNS checks are advisory. Quicksite never edits a registrar account.
+To add another domain, choose **Connect domain**, create its wildcard at your DNS provider and check it in Quicksite. Select the pencil beside a site in **Sites** or choose **Edit address** in **Domains**. Change the subdomain or select another connected domain, review the new address and choose **Save address**. Releases and traffic history follow the site. The old address stops serving the site. DNS checks are advisory. Quicksite never edits a registrar account.
 
 <details>
 <summary>Domain management preview</summary>

@@ -155,7 +155,7 @@ export function DomainPanel({
           </a>
           {role !== "Viewer" && (
             <Button size="sm" variant="outline" onClick={() => move(s)}>
-              Move
+              Edit address
             </Button>
           )}
         </div>

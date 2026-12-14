@@ -12,7 +12,7 @@
 | `BIND` | 127.0.0.1:8787 | Direct Rust listener. Compose sets the container listener |
 | `DATABASE` | quicksite.db | SQLite path. Docker uses /data/quicksite.db |
 
-The installer preserves existing credentials. To promote a development installation, edit ADMIN_HOST and PRIMARY_DOMAIN in .env explicitly. Set up public DNS and run ./install.sh again. Move any sites still under localhost with **Domains → Move**. Sites moved to a new address stop responding at their previous address.
+The installer preserves existing credentials. To promote a development installation, edit ADMIN_HOST and PRIMARY_DOMAIN in .env explicitly. Set up public DNS and run ./install.sh again. Move any sites still under localhost with **Domains → Edit address**. Sites moved to a new address stop responding at their previous address.
 
 ## DNS and HTTPS
 

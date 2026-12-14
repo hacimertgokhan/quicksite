@@ -30,6 +30,10 @@ try {
   await page.getByText("Quick publish").waitFor();
   await page.waitForTimeout(350);
   await shot("sites");
+  await button("Collapse sidebar");
+  await page.reload();
+  await page.getByRole("button", { name: "Expand sidebar" }).waitFor();
+  await button("Expand sidebar");
   await button("New site");
   await page.getByRole("combobox", { name: "Domain", exact: true }).click();
   await page.getByRole("option", { name: "localhost", exact: true }).click();
@@ -37,13 +41,13 @@ try {
   await page.getByLabel("index.html").fill("<h1>Launch</h1>");
   await shot("publish");
   await button("Publish");
-  await page.getByText(host, { exact: true }).first().waitFor();
+  await page.getByRole("link", { name: host, exact: true }).waitFor();
   const result = await page.request.get(root, { headers: { Host: host } });
   expect(await result.text()).toContain("Launch");
   const release = page
     .locator(".rows .row")
     .filter({ hasText: host })
-    .getByRole("button");
+    .getByRole("button", { name: /^v[0-9]+/ });
   await release.click();
   await button("Replace site");
   await page.getByRole("combobox", { name: "Source" }).click();
@@ -65,14 +69,19 @@ try {
   expect(await build.text()).toContain("/assets/");
   await page.setViewportSize({ width: 390, height: 844 });
   await shot("mobile");
+  await button("Open menu");
+  await page.keyboard.press("Escape");
+  await button("Open menu");
   await button("MCP");
   await page.getByText("Try a prompt").waitFor();
+  await button("Open menu");
   await button("Domains");
   await page.getByRole("heading", { name: "Domains" }).waitFor();
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(390);
   await shot("domains");
+  await button("Open menu");
   await button("Traffic");
   await page.getByText(host, { exact: true }).first().waitFor();
   await page.waitForTimeout(350);
@@ -86,10 +95,10 @@ try {
   await page
     .locator(".row")
     .filter({ hasText: host })
-    .getByRole("button", { name: "Move", exact: true })
+    .getByRole("button", { name: "Edit address", exact: true })
     .click();
   await page.getByLabel("Subdomain").fill(slug + "-moved");
-  await button("Move site");
+  await button("Save address");
   await page.getByRole("dialog").waitFor({ state: "hidden" });
   expect(
     (await page.request.get(root, { headers: { Host: host } })).status(),
@@ -101,6 +110,16 @@ try {
       })
     ).status(),
   ).toBe(200);
+  await button("Sites");
+  await button("Edit address for " + slug + "-moved.localhost");
+  const save = page.getByRole("button", { name: "Save address" });
+  await expect(save).toBeDisabled();
+  await page.getByLabel("Subdomain").fill("-bad");
+  await expect(save).toBeDisabled();
+  await page.getByLabel("Subdomain").fill(slug);
+  await button("Save address");
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
+  await page.getByRole("link", { name: host, exact: true }).waitFor();
   expect(errors).toEqual([]);
   console.log(
     "Panel sign-in, site creation, domain routing and mobile navigation passed",

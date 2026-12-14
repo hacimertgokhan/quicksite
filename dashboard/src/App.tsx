@@ -1,8 +1,7 @@
 import { useState, useEffect, type FormEvent } from "react";
 import {
   ArrowUpRight,
-  Users,
-  UserRound,
+  PencilLine,
   Orbit as GlobeMark,
   Check,
   ChevronRight,
@@ -12,11 +11,8 @@ import {
   FolderUp,
   Globe2,
   History,
-  Layers3,
-  LogOut,
   Plus,
   Search,
-  ChartNoAxesColumn,
   Waypoints,
   RefreshCw,
   Terminal,
@@ -60,14 +56,7 @@ import { DomainPanel, Traffic } from "./Manage";
 import { Login, Account, Team, AgentKey, type User } from "./Account";
 import "./App.css";
 
-const nav = [
-  ["Sites", Layers3],
-  ["Domains", Globe2],
-  ["MCP", Waypoints],
-  ["Traffic", ChartNoAxesColumn],
-  ["Team", Users],
-  ["Account", UserRound],
-] as const;
+import { Navigation } from "./Navigation";
 const starters = [
   ["HTML", "Paste a complete page", CodeXml],
   ["Privacy policy", "Format your policy text", FileLock2],
@@ -229,6 +218,26 @@ function App() {
     setSlug(current?.host.split(".")[0] || "");
     show(current ? "Replace site" : "New site");
   }
+  function editAddress(current: Site) {
+    const [prefix, ...root] = current.host.split(".");
+    select(current);
+    setSlug(prefix);
+    setDomain(root.join("."));
+    show("Edit address");
+  }
+  const moving = modal === "Edit address";
+  const destination = slug + "." + domain;
+  const issue = !moving
+    ? ""
+    : !/^([a-z0-9]|[a-z0-9][a-z0-9-]{0,61}[a-z0-9])$/.test(slug) ||
+        destination.length > 253
+      ? "Use letters, numbers and internal hyphens only."
+      : destination === site?.host
+        ? "Choose a new subdomain or domain."
+        : destination === location.hostname ||
+            sites.some((s) => s.host === destination)
+          ? "This address is already in use."
+          : "";
   async function detail(current: Site) {
     try {
       versions(await api<Site[]>("history", { host: current.host }));
@@ -250,14 +259,16 @@ function App() {
         setPage(1);
         toast.success("Domain added. Check your DNS records.");
       }
-      if (modal === "Move site") {
+      if (moving) {
+        if (issue) return;
         await api("move_site", {
           host: site?.host,
           version: site?.version,
           subdomain: slug,
           domain,
         });
-        toast.success("Moved to " + slug + "." + domain);
+        setSearch("");
+        toast.success("Address updated to " + destination);
       }
       if (modal === "Remove domain") await api("remove_domain", { domain });
       if (modal === "Delete site")
@@ -320,310 +331,262 @@ function App() {
       ) : !user ? (
         <Login done={profile} />
       ) : (
-        <div className="workspace">
-          <header className="side">
-            <div className="bar">
-              {brand}
-              <nav>
-                {[0, 1, 3, 2, 4, 5]
-                  .filter((i) => !((i === 4 && !owner) || (i === 2 && !write)))
-                  .map((i) => {
-                    const [title, Icon] = nav[i];
-                    return (
-                      <button
-                        key={title}
-                        aria-current={i === page ? "page" : undefined}
-                        onClick={() => setPage(i)}
-                      >
-                        <Icon />
-                        {title}
-                      </button>
-                    );
-                  })}
-              </nav>
-              <div className="side-art">
-                <Orbit />
-              </div>
-              <div className="end">
-                <div className="identity">
-                  <div className="avatar">{user.username[0].toUpperCase()}</div>
-                  <div className="min-w-0">
-                    <strong className="block truncate">{user.username}</strong>
-                    <small>{user.role}</small>
-                  </div>
-                </div>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label="Sign out"
-                  title="Sign out"
-                  onClick={() => api("logout").then(signOut).catch(report)}
-                >
-                  <LogOut />
+        <Navigation
+          user={user}
+          page={page}
+          select={setPage}
+          sites={sites.length}
+          domains={domains.length}
+          exit={() => api("logout").then(signOut).catch(report)}
+        >
+          <main className="wrap content">
+            {page === 4 && owner && <Team />}
+            {page === 5 && <Account user={user} exit={signOut} />}
+            {owner && !user.configured && page === 0 && (
+              <div className="setup-hint">
+                <span>
+                  Use a password next time. Set one for the owner account.
+                </span>
+                <Button variant="outline" size="sm" onClick={() => setPage(5)}>
+                  Set password
                 </Button>
               </div>
-            </div>
-          </header>
-          <div className="desk">
-            <div className="breadcrumb">
-              <div>
-                <GlobeMark />
-                Workspace
-                <ChevronRight />
-                {nav[page][0]}
-              </div>
-              <span className="host">{location.host}</span>
-            </div>
-            <main className="wrap content">
-              {page === 4 && owner && <Team />}
-              {page === 5 && <Account user={user} exit={signOut} />}
-              {owner && !user.configured && page === 0 && (
-                <div className="setup-hint">
-                  <span>
-                    Use a password next time. Set one for the owner account.
-                  </span>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setPage(5)}
-                  >
-                    Set password
-                  </Button>
-                </div>
-              )}
-              {page === 0 && (
-                <>
-                  <section className="hero">
-                    <Orbit />
-                    <div>
-                      <h1>
-                        {!write
-                          ? "Site overview"
-                          : sites.length
-                            ? "Your sites"
-                            : "Publish your first site"}
-                      </h1>
-                      <p>
-                        {sites.length
-                          ? `${sites.length} published · ${domains.length} configured domain${domains.length === 1 ? "" : "s"}`
-                          : "Start with a page, a build folder, or your AI assistant."}
-                      </p>
-                      <div className="flex gap-2 flex-wrap">
-                        {write && (
-                          <>
-                            {domains.length
-                              ? newSite
-                              : owner
-                                ? addDomain
-                                : null}
-                            <Button
-                              variant="outline"
-                              onClick={() => setPage(2)}
-                            >
-                              <Waypoints data-icon="inline-start" />
-                              Connect MCP
-                            </Button>
-                          </>
-                        )}
+            )}
+            {page === 0 && (
+              <>
+                <section className="hero">
+                  <Orbit />
+                  <div>
+                    <h1>
+                      {!write
+                        ? "Site overview"
+                        : sites.length
+                          ? "Your sites"
+                          : "Publish your first site"}
+                    </h1>
+                    <p>
+                      {sites.length
+                        ? `${sites.length} published · ${domains.length} configured domain${domains.length === 1 ? "" : "s"}`
+                        : "Start with a page, a build folder, or your AI assistant."}
+                    </p>
+                    <div className="flex gap-2 flex-wrap">
+                      {write && (
+                        <>
+                          {domains.length ? newSite : owner ? addDomain : null}
+                          <Button variant="outline" onClick={() => setPage(2)}>
+                            <Waypoints data-icon="inline-start" />
+                            Connect MCP
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </section>
+                {sites.length > 0 && (
+                  <section>
+                    <div className="heading">
+                      <h2>Published sites</h2>
+                      <div className="flex gap-2">
+                        <div className="search">
+                          <Search />
+                          <Input
+                            type="search"
+                            placeholder="Find a site"
+                            value={search}
+                            aria-label="Find a site"
+                            onChange={(e) => setSearch(e.target.value)}
+                          />
+                        </div>
+                        <Button
+                          variant="outline"
+                          size="icon"
+                          aria-label="Refresh"
+                          onClick={() => refresh().catch(report)}
+                        >
+                          <RefreshCw />
+                        </Button>
                       </div>
                     </div>
-                  </section>
-                  {sites.length > 0 && (
-                    <section>
-                      <div className="heading">
-                        <h2>Published sites</h2>
-                        <div className="flex gap-2">
-                          <div className="search">
-                            <Search />
-                            <Input
-                              type="search"
-                              placeholder="Find a site"
-                              value={search}
-                              aria-label="Find a site"
-                              onChange={(e) => setSearch(e.target.value)}
-                            />
+                    <div className="rows">
+                      {filtered.map((s) => (
+                        <div className="row site-row" key={s.host}>
+                          <span className="symbol">
+                            <Globe2 />
+                          </span>
+                          <div className="grow min-w-0">
+                            <a
+                              className="link"
+                              aria-label={s.host}
+                              href={address(s.host)}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              <span className="host-parts">
+                                <b>{s.host.split(".")[0]}</b>
+                                <span>{s.host.slice(s.host.indexOf("."))}</span>
+                              </span>
+                              <ArrowUpRight />
+                            </a>
+                            <small>
+                              {s.files} {s.files === 1 ? "file" : "files"} ·{" "}
+                              {Math.ceil(s.size / 1024)} KB ·{" "}
+                              {new Date(s.created * 1000).toLocaleDateString(
+                                "en",
+                              )}
+                            </small>
                           </div>
-                          <Button
-                            variant="outline"
-                            size="icon"
-                            aria-label="Refresh"
-                            onClick={() => refresh().catch(report)}
-                          >
-                            <RefreshCw />
+                          <Badge variant="outline">{s.framework}</Badge>
+                          {write && (
+                            <Button
+                              size="icon-sm"
+                              variant="ghost"
+                              aria-label={"Edit address for " + s.host}
+                              title="Edit address"
+                              onClick={() => editAddress(s)}
+                            >
+                              <PencilLine />
+                            </Button>
+                          )}
+                          <Button variant="ghost" onClick={() => detail(s)}>
+                            <History data-icon="inline-start" />v{s.version}
                           </Button>
                         </div>
-                      </div>
-                      <div className="rows">
-                        {filtered.map((s) => (
-                          <div className="row" key={s.host}>
-                            <span className="symbol">
-                              <Globe2 />
-                            </span>
-                            <div className="grow min-w-0">
-                              <a
-                                className="link"
-                                href={address(s.host)}
-                                target="_blank"
-                                rel="noreferrer"
-                              >
-                                {s.host}
-                                <ArrowUpRight />
-                              </a>
-                              <small>
-                                {s.files} {s.files === 1 ? "file" : "files"} ·{" "}
-                                {Math.ceil(s.size / 1024)} KB ·{" "}
-                                {new Date(s.created * 1000).toLocaleDateString(
-                                  "en",
-                                )}
-                              </small>
-                            </div>
-                            <Badge variant="outline">{s.framework}</Badge>
-                            <Button variant="ghost" onClick={() => detail(s)}>
-                              <History data-icon="inline-start" />v{s.version}
-                            </Button>
-                          </div>
-                        ))}
-                        {!filtered.length && (
-                          <Empty>
-                            <EmptyHeader>
-                              <EmptyTitle>No matching sites</EmptyTitle>
-                              <EmptyDescription>
-                                Try another hostname.
-                              </EmptyDescription>
-                            </EmptyHeader>
-                          </Empty>
-                        )}
-                      </div>
-                    </section>
-                  )}
-                  {write && domains.length > 0 && (
-                    <section>
-                      <h2>Quick publish</h2>
-                      <div className="starters">
-                        {starters.map(([name, description, Icon]) => (
-                          <button
-                            className="starter"
-                            key={name}
-                            onClick={() => editor(name)}
-                          >
-                            <Icon />
-                            <ChevronRight />
-                            <strong>{name}</strong>
-                            <small>{description}</small>
-                          </button>
-                        ))}
-                      </div>
-                    </section>
-                  )}
-                </>
-              )}
-              {page === 1 && (
-                <section>
-                  <div className="heading">
-                    <h1>Domains</h1>
-                    {owner && addDomain}
-                  </div>
-                  <p>
-                    Set up wildcard DNS once. Every new subdomain then routes to
-                    its site automatically. Existing DNS records can override a
-                    wildcard.
-                  </p>
-                  <div>
-                    {domains.map((d) => (
-                      <DomainPanel
-                        role={user.role}
-                        key={d}
-                        domain={d}
-                        sites={sites.filter(
-                          (s) => s.host.split(".").slice(1).join(".") === d,
-                        )}
-                        create={() => {
-                          editor();
-                          setDomain(d);
-                        }}
-                        remove={() => {
-                          setDomain(d);
-                          show("Remove domain");
-                        }}
-                        move={(s) => {
-                          select(s);
-                          setDomain(d);
-                          setSlug(s.host.split(".")[0]);
-                          show("Move site");
-                        }}
-                      />
-                    ))}
-                    {!domains.length && (
-                      <Empty>
-                        <EmptyHeader>
-                          <EmptyTitle>No domains yet</EmptyTitle>
-                          <EmptyDescription>
-                            Connect a domain you control to start publishing.
-                          </EmptyDescription>
-                        </EmptyHeader>
-                      </Empty>
-                    )}
-                  </div>
-                </section>
-              )}
-              {page === 3 && <Traffic sites={sites} />}
-              {page === 2 && write && (
-                <section>
-                  <h1>Connect MCP</h1>
-                  <p>
-                    Give an AI client access to publishing and release history.
-                  </p>
-                  <AgentKey />
-                  <div className="code">
-                    <div className="heading">
-                      <strong>
-                        <Terminal /> Streamable HTTP
-                      </strong>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => copy(config)}
-                      >
-                        <Copy data-icon="inline-start" />
-                        Copy config
-                      </Button>
+                      ))}
+                      {!filtered.length && (
+                        <Empty>
+                          <EmptyHeader>
+                            <EmptyTitle>No matching sites</EmptyTitle>
+                            <EmptyDescription>
+                              Try another hostname.
+                            </EmptyDescription>
+                          </EmptyHeader>
+                        </Empty>
+                      )}
                     </div>
-                    <pre>{config}</pre>
+                  </section>
+                )}
+                {write && domains.length > 0 && (
+                  <section>
+                    <h2>Quick publish</h2>
+                    <div className="starters">
+                      {starters.map(([name, description, Icon]) => (
+                        <button
+                          className="starter"
+                          key={name}
+                          onClick={() => editor(name)}
+                        >
+                          <Icon />
+                          <ChevronRight />
+                          <strong>{name}</strong>
+                          <small>{description}</small>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
+              </>
+            )}
+            {page === 1 && (
+              <section>
+                <div className="heading">
+                  <h1>Domains</h1>
+                  {owner && addDomain}
+                </div>
+                <p>
+                  Set up wildcard DNS once. Every new subdomain then routes to
+                  its site automatically. Existing DNS records can override a
+                  wildcard.
+                </p>
+                <div>
+                  {domains.map((d) => (
+                    <DomainPanel
+                      role={user.role}
+                      key={d}
+                      domain={d}
+                      sites={sites.filter(
+                        (s) => s.host.split(".").slice(1).join(".") === d,
+                      )}
+                      create={() => {
+                        editor();
+                        setDomain(d);
+                      }}
+                      remove={() => {
+                        setDomain(d);
+                        show("Remove domain");
+                      }}
+                      move={editAddress}
+                    />
+                  ))}
+                  {!domains.length && (
+                    <Empty>
+                      <EmptyHeader>
+                        <EmptyTitle>No domains yet</EmptyTitle>
+                        <EmptyDescription>
+                          Connect a domain you control to start publishing.
+                        </EmptyDescription>
+                      </EmptyHeader>
+                    </Empty>
+                  )}
+                </div>
+              </section>
+            )}
+            {page === 3 && <Traffic sites={sites} />}
+            {page === 2 && write && (
+              <section>
+                <h1>Connect MCP</h1>
+                <p>
+                  Give an AI client access to publishing and release history.
+                </p>
+                <AgentKey />
+                <div className="code">
+                  <div className="heading">
+                    <strong>
+                      <Terminal /> Streamable HTTP
+                    </strong>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => copy(config)}
+                    >
+                      <Copy data-icon="inline-start" />
+                      Copy config
+                    </Button>
                   </div>
-                  <p>
-                    Replace &lt;MCP_TOKEN&gt; with your personal key in your
-                    client’s private settings. This key uses your publishing
-                    permissions.
-                  </p>
-                  <h2>Try a prompt</h2>
-                  <div className="prompt">
-                    List my configured domains. Publish a one-page site for my
-                    app at support.{domains[0] || "example.com"} with a contact
-                    link to my support address. Ask me for the address first.
-                  </div>
-                </section>
-              )}
-              <footer className="site-footer">
-                <GlobeMark />
-                Quicksite<span>Self-hosted</span>
-                <a
-                  href="https://github.com/hacimertgokhan/quicksite#readme"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Docs <ArrowUpRight />
-                </a>
-                <a
-                  href="https://github.com/hacimertgokhan/quicksite"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  GitHub <ArrowUpRight />
-                </a>
-              </footer>
-            </main>
-          </div>
-        </div>
+                  <pre>{config}</pre>
+                </div>
+                <p>
+                  Replace &lt;MCP_TOKEN&gt; with your personal key in your
+                  client’s private settings. This key uses your publishing
+                  permissions.
+                </p>
+                <h2>Try a prompt</h2>
+                <div className="prompt">
+                  List my configured domains. Publish a one-page site for my app
+                  at support.{domains[0] || "example.com"} with a contact link
+                  to my support address. Ask me for the address first.
+                </div>
+              </section>
+            )}
+            <footer className="site-footer">
+              <GlobeMark />
+              Quicksite<span>Self-hosted</span>
+              <a
+                href="https://github.com/hacimertgokhan/quicksite#readme"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Docs <ArrowUpRight />
+              </a>
+              <a
+                href="https://github.com/hacimertgokhan/quicksite"
+                target="_blank"
+                rel="noreferrer"
+              >
+                GitHub <ArrowUpRight />
+              </a>
+            </footer>
+          </main>
+        </Navigation>
       )}
       <Dialog
         open={!!modal}
@@ -635,7 +598,7 @@ function App() {
           <DialogHeader>
             <DialogTitle>{modal}</DialogTitle>
             <DialogDescription>
-              {modal === "Move site"
+              {moving
                 ? "The old address will stop serving immediately. Releases and traffic move with the site."
                 : creating
                   ? "Publish a complete static site. A replacement keeps up to five releases."
@@ -726,9 +689,15 @@ function App() {
                     />
                   </Field>
                 )}
-                {(creating || modal === "Move site") && (
+                {(creating || moving) && (
                   <>
-                    <div className="grid grid-cols-2 gap-3">
+                    {moving && (
+                      <div className="address-old">
+                        <small>Current address</small>
+                        <strong>{site?.host}</strong>
+                      </div>
+                    )}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <Field>
                         <FieldLabel htmlFor="slug">Subdomain</FieldLabel>
                         <Input
@@ -750,14 +719,27 @@ function App() {
                         setDomain,
                       )}
                     </div>
-                    <FieldDescription className="break-all">
-                      {address((slug || "your-site") + "." + domain)}
-                      {domain !== "localhost"
-                        ? location.hostname === "localhost"
-                          ? " · Local preview"
-                          : " · Wildcard DNS required"
-                        : ""}
-                    </FieldDescription>
+                    {moving && (
+                      <div className="address-new" aria-live="polite">
+                        <small>New address</small>
+                        <strong>
+                          {slug || "…"}.{domain}
+                        </strong>
+                        {issue && <small>{issue}</small>}
+                      </div>
+                    )}
+                    {(!moving ||
+                      (domain !== "localhost" &&
+                        location.hostname === "localhost")) && (
+                      <FieldDescription className="break-all">
+                        {address((slug || "your-site") + "." + domain)}
+                        {domain !== "localhost"
+                          ? location.hostname === "localhost"
+                            ? " · Local preview"
+                            : " · Wildcard DNS required"
+                          : ""}
+                      </FieldDescription>
+                    )}
                   </>
                 )}
                 {creating && (
@@ -840,14 +822,20 @@ function App() {
                     Cancel
                   </Button>
                   <Button
-                    disabled={busy}
+                    disabled={busy || !!issue}
                     variant={
                       modal.startsWith("Delete") || modal.startsWith("Remove")
                         ? "destructive"
                         : "default"
                     }
                   >
-                    {busy ? "Working…" : creating ? "Publish" : modal}
+                    {busy
+                      ? "Working…"
+                      : creating
+                        ? "Publish"
+                        : moving
+                          ? "Save address"
+                          : modal}
                   </Button>
                 </DialogFooter>
               </FieldGroup>
