@@ -1,0 +1,17 @@
+/target
+
+.env
+*.db*
+.DS_Store
+dashboard/test-results
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.sqlite*
+*.db-*
+secrets/
+credentials.json
+*.log

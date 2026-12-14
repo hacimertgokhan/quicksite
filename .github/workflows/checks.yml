@@ -1,0 +1,40 @@
+name: Quicksite checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Scan checkout for credentials
+        run: |
+          docker run --rm --network none -v "$PWD:/repo:ro" \
+            zricethezav/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f dir /repo --redact
+      - run: npm audit --audit-level=high
+        working-directory: dashboard
+      - run: rustup update stable --no-self-update && rustup default stable
+      - run: rustup component add rustfmt clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: npm ci && npm run lint && npm run build
+        working-directory: dashboard
+      - run: ./setup.sh && docker compose up --build -d
+      - run: |
+          set -a
+          . ./.env
+          set +a
+          curl -fsS --retry 10 --retry-all-errors http://localhost:8787/healthz
+          uv run tests/smoke.py
+          cd dashboard
+          node tests/panel.mjs

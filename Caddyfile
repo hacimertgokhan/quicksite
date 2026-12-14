@@ -1,0 +1,13 @@
+{
+    on_demand_tls {
+        ask http://quicksite:8787/_cert
+    }
+}
+https:// {
+    tls {
+        on_demand
+    }
+    header Strict-Transport-Security "max-age=31536000"
+    encode zstd gzip
+    reverse_proxy quicksite:8787
+}

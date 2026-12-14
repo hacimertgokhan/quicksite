@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hello from Quicksite</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#111;color:#eee;display:grid;place-items:center;min-height:100svh;font:16px/1.55 system-ui}
+main{width:min(90%,860px);padding:6vw 0}header,footer{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center}
+header{font-weight:600;letter-spacing:-.04em;font-size:22px}small,footer{color:#aaa;font:13px monospace;letter-spacing:0}
+h1{margin:12vh 0 24px;font-size:clamp(50px,9vw,100px);font-weight:550;letter-spacing:-.07em;line-height:1.03}p{font-size:clamp(17px,2.4vw,21px);color:#bbb;max-width:530px}
+footer{margin-top:12vh;padding-top:20px;border-top:1px solid #404040}
+</style>
+<main><header>ϟ Quicksite <small>Example site</small></header>
+<h1>Hello, web.</h1>
+<p>This page is served from a Quicksite release. Replace it with your own HTML or upload a build folder from the dashboard.</p>
+<footer><span id="host"></span><span>Static HTML</span></footer></main>
+<script>document.getElementById('host').textContent=location.host</script>
+</html>
